@@ -2529,3 +2529,57 @@
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+
+/* Location investigation readability overrides (dark theme unchanged) */
+.geo-table-wrap { max-width: 100%; }
+
+.geo-investigation-table th,
+.geo-investigation-table td { line-height: 1.3; }
+
+/* Keep these columns on one line; no breaking of currency like UNKNOWN. */
+.geo-investigation-table th:nth-child(2), .geo-investigation-table td:nth-child(2),
+.geo-investigation-table th:nth-child(3), .geo-investigation-table td:nth-child(3),
+.geo-investigation-table th:nth-child(4), .geo-investigation-table td:nth-child(4),
+.geo-investigation-table th:nth-child(9), .geo-investigation-table td:nth-child(9),
+.geo-investigation-table th:nth-child(10), .geo-investigation-table td:nth-child(10) {
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+  hyphens: none;
+}
+
+.geo-investigation-table td:nth-child(3) { font-variant-numeric: tabular-nums; }
+
+/* Transaction ID + longer descriptive fields may wrap naturally. */
+.geo-investigation-table td:nth-child(1),
+.geo-investigation-table td:nth-child(5),
+.geo-investigation-table td:nth-child(6) {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+/* Location source / precision: wrap text, never clip; enough width. */
+.geo-investigation-table th:nth-child(7), .geo-investigation-table td:nth-child(7),
+.geo-investigation-table th:nth-child(8), .geo-investigation-table td:nth-child(8) {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  min-width: 150px;
+}
+
+/* Investigation signal: readable wrapping + slightly wider; title tooltip retained. */
+.geo-investigation-table th:nth-child(11), .geo-investigation-table td:nth-child(11) { min-width: 240px; }
+.geo-investigation-table td.geo-cell-signal .geo-investigation-signal {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.35;
+}
+
+/* Header labels stay aligned and readable; no horizontal page overflow. */
+.geo-investigation-table thead th { vertical-align: bottom; }
+.geo-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+@media (max-width: 700px) {
+  .geo-investigation-table { min-width: 1500px; }
+}

@@ -65,6 +65,8 @@ const RISK_SOURCE_LABELS = {
 };
 
 const fmtNumber = (value) => new Intl.NumberFormat('en-IN').format(Number(value) || 0);
+// Numeric-only amount for tables; currency is shown in its own column, never combined.
+const fmtAmount = (value) => { const n = Number(value); return Number.isFinite(n) ? n.toFixed(2) : '0.00'; };
 const fmtPercent = (value) => `${(Number(value) || 0).toFixed(1)}%`;
 
 const fmtCurrency = (amount, currency) => {
@@ -650,7 +652,7 @@ function LocationInvestigationTable({ data }) {
                 <tr key={row.id}>
                   <td className="geo-cell-id">{row.transaction_id}</td>
                   <td>{fmtDate(row.transaction_date)}</td>
-                  <td className="geo-cell-amount">{fmtCurrency(row.amount, row.currency)}</td>
+                  <td className="geo-cell-amount">{fmtAmount(row.amount)}</td>
                   <td>{row.currency || 'UNKNOWN'}</td>
                   <td className="geo-cell-wrap">{row.merchant || '—'}</td>
                   <td className="geo-cell-wrap">{row.location}</td>
