@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import 'leaflet.markercluster';
 import 'leaflet.markercluster/dist/MarkerCluster.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
+import { isKnownCurrency } from './currencyFormat';
 import {
   Activity,
   AlertTriangle,
@@ -50,7 +51,13 @@ const EMPTY_FILTERS = {
   // Calculated risk follows persisted risk-analysis alerts by default.
   // "imported" uses the optional CSV risk label as a display classification
   // only; it never changes which transactions are flagged.
-  risk_source: 'calculated'
+  risk_source: 'calculated',
+  // Schema-free filters; unknown source/precision is not inferred.
+  source_type: '',
+  location_precision: '',
+  currency: '',
+  // Demo data is not silently mixed into production analytics.
+  dataset: 'non_demo'
 };
 const RISK_SOURCE_LABELS = {
   calculated: 'Calculated (from risk alerts)',
@@ -60,17 +67,19 @@ const RISK_SOURCE_LABELS = {
 const fmtNumber = (value) => new Intl.NumberFormat('en-IN').format(Number(value) || 0);
 const fmtPercent = (value) => `${(Number(value) || 0).toFixed(1)}%`;
 
-const fmtCurrency = (amount, currency = 'INR') => {
-  const code = String(currency || 'INR').toUpperCase();
+const fmtCurrency = (amount, currency) => {
+  const rawCode = String(currency || '').trim().toUpperCase();
   const value = Number(amount) || 0;
+  // Never invent INR or any other currency for unknown source data.
+  if (!/^[A-Z]{3}$/.test(rawCode)) return `UNKNOWN ${value.toFixed(2)}`;
   try {
     return new Intl.NumberFormat('en-IN', {
       style: 'currency',
-      currency: /^[A-Z]{3}$/.test(code) ? code : 'INR',
+      currency: rawCode,
       maximumFractionDigits: 2
     }).format(value);
   } catch {
-    return `${code} ${value.toFixed(2)}`;
+    return `${rawCode} ${value.toFixed(2)}`;
   }
 };
 
@@ -85,27 +94,72 @@ const locationLabel = (item) =>
 
 const locationSourceLabel = (source) => {
   switch (source) {
+    case 'csv_coordinates':
     case 'stored':
-      return 'Stored transaction coordinates';
-    case 'alert':
-      return 'Risk alert coordinates';
+      return 'Explicit source coordinates';
+    case 'csv_address':
+      return 'Explicit source address';
+    case 'atm_terminal':
+      return 'ATM terminal reference';
+    case 'pos_terminal':
+      return 'POS terminal reference';
+    case 'merchant_reference':
+      return 'Verified merchant reference';
+    case 'csv_city':
+      return 'Explicit city/state/country';
+    case 'geocoding':
     case 'geocode_cache':
-      return 'Cached geocode (no new lookup)';
+      return 'Geocoded from explicit location evidence (not exact GPS)';
     case 'nominatim':
-      return 'OpenStreetMap Nominatim lookup';
+      return 'OpenStreetMap Nominatim lookup (not exact GPS)';
+    case 'alert':
+      return 'Risk alert location evidence';
+    case 'unavailable':
+      return 'No reliable location evidence';
     default:
-      return 'No coordinates stored';
+      return source || 'Unknown location source';
   }
+};
+
+const locationPrecisionLabel = (precision) => {
+  switch (precision) {
+    case 'coordinate':
+      return 'Coordinate';
+    case 'address':
+      return 'Address-derived';
+    case 'terminal':
+      return 'Terminal';
+    case 'merchant':
+      return 'Merchant';
+    case 'city':
+      return 'City-level (not exact coordinate)';
+    default:
+      return 'Unknown precision';
+  }
+};
+
+const sourceTypeLabel = (sourceType) => {
+  if (!sourceType || sourceType === 'unknown') return 'Unknown source type';
+  return String(sourceType).replaceAll('_', ' ');
 };
 
 const locationStatusLabel = (status) => {
   switch (status) {
     case 'mapped':
       return 'Mapped with valid coordinates';
+    case 'geocoded':
+      return 'Geocoded from explicit evidence · not exact GPS';
     case 'named_only':
-      return 'Named location only · coordinates unavailable';
+      return 'City-level only · coordinates unavailable';
+    case 'address_only':
+      return 'Address only · coordinates unavailable';
+    case 'pending_geocoding':
+      return 'Pending geocoding · no coordinates yet';
+    case 'invalid':
     case 'invalid_coordinates':
-      return 'Invalid coordinate pair ignored';
+      return 'Invalid location evidence ignored';
+    case 'ambiguous':
+      return 'Ambiguous location · manual review';
     default:
       return 'Location unavailable';
   }
@@ -247,7 +301,23 @@ function MarkerDetail({ marker, onClose }) {
         <div><span>Location status</span><strong>{locationStatusLabel(marker.location_status)}</strong></div>
         <div><span>Coordinates</span><strong>{marker.latitude != null && marker.longitude != null ? `${Number(marker.latitude).toFixed(4)}, ${Number(marker.longitude).toFixed(4)}` : LOCATION_UNAVAILABLE}</strong></div>
         <div><span>Location source</span><strong>{locationSourceLabel(marker.location_source)}</strong></div>
+        <div><span>Location precision</span><strong>{locationPrecisionLabel(marker.location_precision)}</strong></div>
+        <div><span>Location confidence</span><strong>{marker.location_confidence || 'unknown'}</strong></div>
+        <div><span>Source type</span><strong>{sourceTypeLabel(marker.source_type)}</strong></div>
+        <div><span>Location display</span><strong>{marker.location_display_label || marker.location_label || LOCATION_UNAVAILABLE}</strong></div>
+        <div><span>Dataset</span><strong>{marker.is_demo ? 'Demo data' : marker.dataset === 'demo' ? 'Demo data' : 'Non-demo'}</strong></div>
+        <div><span>Investigation signal</span><strong>{marker.investigation_signal || 'no_geographic_risk_signal'}</strong></div>
       </div>
+
+      <section className="geo-detail-section">
+        <span className="geo-detail-label">Location evidence</span>
+        <p>{marker.location_original && Object.keys(marker.location_original).length ? JSON.stringify(marker.location_original) : 'No raw location-original fields are persisted; nothing is inferred.'}</p>
+        {marker.location_evidence?.length ? (
+          <ul>
+            {marker.location_evidence.map((evidence, index) => <li key={index}>{evidence.kind}: {JSON.stringify(evidence)}</li>)}
+          </ul>
+        ) : null}
+      </section>
 
       <section className="geo-detail-section">
         <span className="geo-detail-label">Why this transaction is risk-rated</span>
@@ -433,7 +503,11 @@ function GeoChannelPanel({ analytics, currency }) {
                 <div className="geo-channel-stats">
                   <span><b>{fmtNumber(item.transaction_count)}</b> txns</span>
                   <span><b>{fmtNumber(item.flagged_count)}</b> flagged</span>
-                  <span className="geo-channel-value">{fmtCurrency(item.flagged_amount, currency)}</span>
+                  <span className="geo-channel-value">
+                    {isKnownCurrency(currency) && item.flagged_amount != null
+                      ? fmtCurrency(item.flagged_amount, currency)
+                      : 'Amount unavailable'}
+                  </span>
                 </div>
               </div>
             ))}
@@ -442,6 +516,161 @@ function GeoChannelPanel({ analytics, currency }) {
             {fmtNumber(observed.length)} active channels · {fmtNumber(analytics?.inferred_count)} inferred from descriptions · Unknown remains listed.
           </p>
         </>
+      )}
+    </section>
+  );
+}
+
+const LOCATION_COVERAGE_ROWS = [
+  ['transactions_with_valid_coordinates', 'Mapped', 'Valid source or verified-reference coordinates.'],
+  ['transactions_with_address_evidence', 'Address-derived', 'Explicit address evidence without requiring exact coordinates.'],
+  ['transactions_with_terminal_evidence', 'Terminal-derived', 'Authorized ATM/POS terminal evidence.'],
+  ['transactions_with_merchant_reference_evidence', 'Merchant-derived', 'Verified merchant reference location.'],
+  ['city_level_location_records', 'City-derived', 'City/state/country evidence; not exact transaction coordinates.'],
+  ['unavailable_location_count', 'Unavailable', 'No reliable location evidence.'],
+  ['invalid_location_count', 'Invalid', 'Invalid/out-of-range location evidence ignored.'],
+  ['ambiguous_location_count', 'Ambiguous', 'Conflicting evidence requiring review.'],
+  ['pending_geocoding_count', 'Pending geocoding', 'Location evidence exists but no validated coordinate.']
+];
+
+function LocationCoveragePanel({ coverage }) {
+  const total = coverage?.total_eligible_transactions || 0;
+  return (
+    <section className="risk-card geo-panel" aria-label="Location coverage">
+      <div className="risk-card-header">
+        <div>
+          <h2>Location coverage</h2>
+          <p>Availability is separate from precision; city-level is not a verified coordinate.</p>
+        </div>
+        <span className="risk-meta-pill">{fmtPercent(coverage?.location_coverage_percentage || 0)} coverage</span>
+      </div>
+      <div className="geo-country-meta">
+        <span>Eligible {fmtNumber(total)}</span>
+        <span>Coordinate coverage {fmtPercent(coverage?.coordinate_coverage_percentage || 0)}</span>
+        <span>No double-counting</span>
+      </div>
+      <div className="geo-channel-list">
+        {LOCATION_COVERAGE_ROWS.map(([key, label, description]) => (
+          <div key={key}>
+            <div className="geo-channel-name">
+              <strong>{label}</strong>
+              <small>{description}</small>
+            </div>
+            <div className="geo-channel-stats">
+              <span><b>{fmtNumber(coverage?.[key] || 0)}</b> records</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="risk-muted">Missing location is a data-quality issue, not evidence of fraud.</p>
+    </section>
+  );
+}
+
+function MissingLocationPanel({ rows }) {
+  return (
+    <section className="risk-card geo-panel" aria-label="Missing location analysis">
+      <div className="risk-card-header">
+        <div>
+          <h2>Missing location analysis</h2>
+          <p>Data-quality gaps and reasons; missing location is not suspicious behavior.</p>
+        </div>
+        <span className="risk-meta-pill">{fmtNumber(rows.length)} records</span>
+      </div>
+      {rows.length === 0 ? (
+        <GeoEmpty title="No missing-location records" detail="Every transaction in this filtered set has usable location evidence." />
+      ) : (
+        <div className="geo-ranked-list">
+          {rows.slice(0, 8).map((row) => (
+            <div key={row.id} className="geo-unusual-name">
+              <strong>{row.transaction_id}</strong>
+              <span>{row.unavailable_reason}</span>
+              <small>{locationStatusLabel(row.location_status)} · {locationSourceLabel(row.location_source)} · {row.dataset}</small>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function GeographicRiskSignalsPanel({ signals }) {
+  const repeatedHighRisk = signals?.repeated_high_risk_at_location || [];
+  const repeatedTerminal = signals?.repeated_terminal_related_alerts || [];
+  const repeatedMerchant = signals?.repeated_merchant_alert_concentrations || [];
+  const unusual = signals?.unusual_geographic_concentration || [];
+  return (
+    <section className="risk-card geo-panel" aria-label="Geographic risk insights">
+      <div className="risk-card-header">
+        <div>
+          <h2>Geographic risk insights</h2>
+          <p>Explainable, traceable signals for human review; not fraud convictions.</p>
+        </div>
+      </div>
+      <div className="geo-country-meta">
+        <span>Repeated high-risk locations {fmtNumber(repeatedHighRisk.length)}</span>
+        <span>Repeated terminal alerts {fmtNumber(repeatedTerminal.length)}</span>
+        <span>Merchant concentrations {fmtNumber(repeatedMerchant.length)}</span>
+        <span>Unusual concentration {fmtNumber(unusual.length)}</span>
+      </div>
+      {[...repeatedHighRisk, ...repeatedTerminal, ...repeatedMerchant].slice(0, 8).map((item, index) => (
+        <p key={`${item.location_key}-${index}`} className="risk-muted">
+          {item.location || item.location_key} · {item.transaction_count} txns · {item.reason}
+        </p>
+      ))}
+      <p className="risk-muted">{signals?.note || 'Signals are leads for review; missing location is not fraud.'}</p>
+    </section>
+  );
+}
+
+function LocationInvestigationTable({ data }) {
+  const rows = data?.items || [];
+  return (
+    <section className="risk-card geo-panel" aria-label="Location investigation table">
+      <div className="risk-card-header">
+        <div>
+          <h2>Location investigation table</h2>
+          <p>Source, precision, risk and investigation signal for each transaction. No hidden sensitive fields.</p>
+        </div>
+        <span className="risk-meta-pill">{fmtNumber(data?.total || 0)} total</span>
+      </div>
+      {rows.length === 0 ? (
+        <GeoEmpty title="No investigation rows" detail="No transactions match the current filters." />
+      ) : (
+        <div className="geo-table-wrap">
+          <table className="risk-table geo-investigation-table">
+            <thead>
+              <tr>
+                <th>Transaction ID</th><th>Date</th><th>Amount</th><th>Currency</th><th>Merchant</th>
+                <th>Location</th><th>Location source</th><th>Precision</th><th>Status</th><th>Risk</th><th>Investigation signal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td className="geo-cell-id">{row.transaction_id}</td>
+                  <td>{fmtDate(row.transaction_date)}</td>
+                  <td className="geo-cell-amount">{fmtCurrency(row.amount, row.currency)}</td>
+                  <td>{row.currency || 'UNKNOWN'}</td>
+                  <td className="geo-cell-wrap">{row.merchant || '—'}</td>
+                  <td className="geo-cell-wrap">{row.location}</td>
+                  <td>{locationSourceLabel(row.location_source)}</td>
+                  <td>{locationPrecisionLabel(row.location_precision)}</td>
+                  <td>{locationStatusLabel(row.location_status)}</td>
+                  <td>{row.existing_risk_level}</td>
+                  <td className="geo-cell-signal">
+                    <span
+                      className="geo-investigation-signal"
+                      title={row.investigation_signal || ''}
+                    >
+                      {row.investigation_signal}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   );
@@ -515,6 +744,10 @@ export default function GeographicRiskIntelligence({ apiBase = 'http://127.0.0.1
   const channelAnalytics = data?.channel_analytics || null;
   const options = data?.options || { countries: [], cities: [], channels: [], risk_levels: [], risk_sources: [] };
   const geocoding = data?.geocoding || {};
+  const locationCoverage = data?.location_coverage || summary?.location_coverage || null;
+  const geographicRiskSignals = data?.geographic_risk_signals || null;
+  const missingLocationRows = data?.missing_location_analysis || [];
+  const locationInvestigation = data?.location_investigation || null;
   const available = Boolean(data?.available && markers.length > 0);
 
   const currency = useMemo(() => {
@@ -523,12 +756,14 @@ export default function GeographicRiskIntelligence({ apiBase = 'http://127.0.0.1
       const code = String(marker.currency || '').toUpperCase();
       if (/^[A-Z]{3}$/.test(code)) counts.set(code, (counts.get(code) || 0) + 1);
     });
-    if (counts.size === 0) return 'INR';
+    if (counts.size === 0) return 'UNKNOWN';
     return [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
   }, [markers]);
 
   const activeFilterCount = Object.entries(filters).filter(
-    ([key, value]) => Boolean(value) && !(key === 'risk_source' && value === 'calculated')
+    ([key, value]) => Boolean(value)
+      && !(key === 'risk_source' && value === 'calculated')
+      && !(key === 'dataset' && value === 'non_demo')
   ).length;
 
   const updateFilter = (key, value) => {
@@ -771,6 +1006,35 @@ export default function GeographicRiskIntelligence({ apiBase = 'http://127.0.0.1
           </select>
         </label>
         <label>
+          <span>Source type</span>
+          <select value={filters.source_type} onChange={(event) => updateFilter('source_type', event.target.value)}>
+            <option value="">All source types</option>
+            {(options.source_types || ['unknown']).map((source) => <option key={source} value={source}>{sourceTypeLabel(source)}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>Location precision</span>
+          <select value={filters.location_precision} onChange={(event) => updateFilter('location_precision', event.target.value)}>
+            <option value="">All precision levels</option>
+            {(options.location_precisions || []).map((precision) => <option key={precision} value={precision}>{locationPrecisionLabel(precision)}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>Currency</span>
+          <select value={filters.currency} onChange={(event) => updateFilter('currency', event.target.value)}>
+            <option value="">All currencies</option>
+            {(options.currencies || []).map((code) => <option key={code} value={code}>{code}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>Dataset</span>
+          <select value={filters.dataset} onChange={(event) => updateFilter('dataset', event.target.value)}>
+            <option value="non_demo">Non-demo</option>
+            <option value="demo">Demo data</option>
+            <option value="all">All datasets</option>
+          </select>
+        </label>
+        <label>
           <span>Minimum amount</span>
           <input
             type="number"
@@ -791,71 +1055,38 @@ export default function GeographicRiskIntelligence({ apiBase = 'http://127.0.0.1
       <section className="geo-block" aria-label="Geographic KPI overview">
         <div className="geo-section-title-row">
           <h2>Geographic KPI overview</h2>
-          <p>Summary metrics from the current filtered geographic dataset.</p>
+          <p>Same filtered dataset and total for all four cards; no double-counting.</p>
         </div>
-        <div className="risk-kpi-grid geo-kpi-grid">
+        <div className="risk-kpi-grid geo-kpi-grid geo-kpi-grid-four">
           <GeoKpi
-            label="Total transactions"
+            label="Total Transactions"
             value={summary ? fmtNumber(summary.total_transactions) : '—'}
-            hint={summary ? `${fmtNumber(summary.transactions_with_location_information)} with location information` : 'Loading stored records'}
+            hint="Distinct transactions matching active filters and dataset"
             icon={MapPin}
             tone="blue"
           />
           <GeoKpi
-            label="With coordinates"
-            value={summary ? fmtNumber(summary.transactions_with_coordinates) : '—'}
-            hint={summary ? `${fmtNumber(summary.located_transactions)} plotted on the map` : 'Stored or resolved coordinates'}
+            label="Located Transactions"
+            value={summary ? fmtNumber(summary.located_transactions) : '—'}
+            hint="Valid coordinates that can actually be plotted"
             icon={Globe2}
             tone="cyan"
           />
           <GeoKpi
-            label="Without coordinates"
-            value={summary ? fmtNumber(summary.transactions_without_coordinates) : '—'}
-            hint={summary ? `${fmtNumber(summary.unavailable_location_transactions)} unavailable · ${fmtNumber(summary.named_only_transactions)} named only` : 'No coordinates stored'}
+            label="Location Coverage"
+            value={summary && summary.total_transactions > 0
+              ? fmtPercent((summary.located_transactions / summary.total_transactions) * 100)
+              : 'N/A'}
+            hint={summary ? `${fmtNumber(summary.located_transactions)} located / ${fmtNumber(summary.total_transactions)} eligible` : 'Located eligible transactions divided by total eligible'}
             icon={MapPin}
-            tone="blue"
-          />
-          <GeoKpi
-            label="Linked risk alerts"
-            value={summary ? fmtNumber(summary.transactions_with_linked_alerts) : '—'}
-            hint={summary ? `${fmtNumber(summary.transactions_without_linked_alerts)} without linked alerts` : 'From persisted alert linking'}
-            icon={Siren}
-            tone="red"
-          />
-          <GeoKpi
-            label="High-risk transactions"
-            value={summary ? fmtNumber(summary.high_risk_transactions) : '—'}
-            hint={summary ? `${fmtNumber(data?.high_risk_countries?.length || 0)} countries with high risk · source: ${summary.classification_source || 'calculated'}` : 'From linked alerts'}
-            icon={Siren}
-            tone="red"
-          />
-          <GeoKpi
-            label="Flagged value"
-            value={summary ? fmtCurrency(summary.flagged_value, currency) : '—'}
-            hint="Mapped transactions with linked alerts · counted once each"
-            icon={CircleDollarSign}
-            tone="amber"
-          />
-          <GeoKpi
-            label="High-risk value"
-            value={summary ? fmtCurrency(summary.high_risk_value, currency) : '—'}
-            hint="Mapped value rated high or critical"
-            icon={AlertTriangle}
-            tone="purple"
-          />
-          <GeoKpi
-            label="Countries mapped"
-            value={summary ? fmtNumber(summary.countries_count) : '—'}
-            hint={summary ? `${fmtNumber(summary.cities_count)} cities with coordinates` : 'Stored coordinates only'}
-            icon={Globe2}
             tone="cyan"
           />
           <GeoKpi
-            label="Total mapped value"
-            value={summary ? fmtCurrency(summary.total_mapped_value, currency) : '—'}
-            hint={summary ? `${fmtNumber(summary.geocoded_transactions)} resolved by cached geocoder` : 'No fabricated totals'}
-            icon={Building2}
-            tone="green"
+            label="Location Unavailable"
+            value={summary ? fmtNumber(summary.unavailable_location_transactions) : '—'}
+            hint="No usable location evidence; not fraud"
+            icon={Globe2}
+            tone="blue"
           />
         </div>
       </section>
@@ -943,6 +1174,46 @@ export default function GeographicRiskIntelligence({ apiBase = 'http://127.0.0.1
         <div className="geo-panel-grid">
           <GeoChannelPanel analytics={channelAnalytics} currency={currency} />
           <GeoTrendPanel trend={trend} />
+        </div>
+      </section>
+
+      <section className="geo-block" aria-label="Location coverage">
+        <div className="geo-section-title-row">
+          <h2>Location coverage panel</h2>
+          <p>Mapped, address-derived, terminal-derived, merchant-derived, city-derived, unavailable, invalid, ambiguous and pending counts.</p>
+        </div>
+        <div className="geo-panel-grid geo-panel-grid-single">
+          <LocationCoveragePanel coverage={locationCoverage} />
+        </div>
+      </section>
+
+      <section className="geo-block" aria-label="Geographic risk insights">
+        <div className="geo-section-title-row">
+          <h2>Geographic risk insights</h2>
+          <p>Repeated verified locations, terminal/merchant concentrations, unusual concentration and data-quality signals.</p>
+        </div>
+        <div className="geo-panel-grid geo-panel-grid-single">
+          <GeographicRiskSignalsPanel signals={geographicRiskSignals} />
+        </div>
+      </section>
+
+      <section className="geo-block" aria-label="Location investigation table">
+        <div className="geo-section-title-row">
+          <h2>Location investigation table</h2>
+          <p>Transaction, location, provenance, risk and investigation signal.</p>
+        </div>
+        <div className="geo-panel-grid geo-panel-grid-single">
+          <LocationInvestigationTable data={locationInvestigation} />
+        </div>
+      </section>
+
+      <section className="geo-block" aria-label="Missing location analysis">
+        <div className="geo-section-title-row">
+          <h2>Missing location analysis</h2>
+          <p>Why locations are unavailable; missing location is not fraud.</p>
+        </div>
+        <div className="geo-panel-grid geo-panel-grid-single">
+          <MissingLocationPanel rows={missingLocationRows} />
         </div>
       </section>
 
