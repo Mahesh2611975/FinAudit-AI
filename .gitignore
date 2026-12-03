@@ -18,3 +18,18 @@ backend/.env
 !backend/.env.example
 !deploy/.env.production.example
 .DS_Store
+
+# WSL Python virtual environment
+backend/.venv-wsl/
+
+# SQLite / database backups (never commit)
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db-journal
+*.db-wal
+*.db-shm
+*.bak
+backend/data/backups/
+**/backups/
